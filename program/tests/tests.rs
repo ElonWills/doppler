@@ -2,8 +2,9 @@ use doppler::PriceFeed;
 use doppler_sdk::{Oracle, UpdateInstruction};
 use mollusk_svm::result::Check;
 use mollusk_svm::{program::keyed_account_for_system_program, Mollusk};
-use solana_account::Account;
+use solana_account::{Account, ReadableAccount};
 use solana_instruction::Instruction;
+use solana_program::clock::Epoch;
 use solana_pubkey::Pubkey;
 
 pub fn keyed_account_for_admin(key: Pubkey) -> (Pubkey, Account) {
@@ -33,8 +34,13 @@ pub fn keyed_account_for_oracle<T: Sized + Copy>(
 
     let data = oracle_account.to_bytes();
 
-    let account =
-        Account::new_data(lamports, &data, &doppler_sdk::ID).expect("Invalid account data");
+    let account = Account {
+        lamports,
+        data,
+        owner: doppler_sdk::ID,
+        executable: false,
+        rent_epoch: Epoch::default(),
+    };
 
     (key, account)
 }
@@ -85,26 +91,17 @@ fn test_oracle_update() {
             (&price_feed_update_instruction, &[Check::success()]),
         ],
         &vec![
-            (admin, admin_account),
+            (admin, admin_account.clone()),
             (oracle, Account::default()),
             (system, system_account),
         ],
     );
 
     // Get updated oracle account
-    let updated_oracle = &result
-        .get_account(&oracle)
-        .expect("Missing oracle account")
-        .data;
+    let updated_oracle = result.get_account(&oracle).expect("Missing oracle account");
+
+    let oracle = Oracle::<PriceFeed>::from_bytes(&updated_oracle.data());
     // Verify the oracle was updated
-    assert_eq!(
-        &updated_oracle[..8],
-        &1u64.to_le_bytes(),
-        "Sequence should be updated"
-    );
-    assert_eq!(
-        &updated_oracle[8..16],
-        &1_100_000u64.to_le_bytes(),
-        "Price should be updated"
-    );
+    assert_eq!(&oracle.sequence, &1u64, "Sequence should be updated");
+    assert_eq!(&oracle.payload.price, &1_100_000, "Price should be updated");
 }
